@@ -42,7 +42,7 @@ Streamable HTTP，无状态，免费。粘到任何支持远程 MCP 的客户端
 npx -y beacon-mfg-mcp
 ```
 
-客户端配置、完整工具清单（12 个）与环境变量见 **[mcp/README.md](mcp/README.md)**。
+客户端配置、完整工具清单（15 个，含资产条目检索 `search_listings` / `get_listing`）与环境变量见 **[mcp/README.md](mcp/README.md)**。
 
 | 渠道 | 地址 |
 |---|---|
