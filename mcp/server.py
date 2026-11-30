@@ -342,7 +342,7 @@ def _recall_for_sourcing(text: str, top_k: int = 200, pack_id: str | None = None
 # 都对齐到这个值，发布前的一致性闸门会校验它们没有漂移。
 # 读不到 package.json 时的兜底值 —— 改版本时**必须**和 package.json 一起改，
 # 否则 check_version.py 会报错（这就是它的用途）。
-VERSION_FALLBACK = "1.13.1"
+VERSION_FALLBACK = "1.13.2"
 
 
 def _pkg_version() -> str:
@@ -5687,20 +5687,37 @@ def get_capability_card(vid: str) -> Dict[str, Any]:
 # 所以客户 Agent 搜不到未经审核的条目 —— 这是「弱证据不覆盖强证据」的落点。
 # --------------------------------------------------------------------------- #
 def _listings_face() -> List[Dict[str, Any]]:
-    txt = fetch_text("data/listings-index.jsonl")
-    if not txt:
-        return []
-    out: List[Dict[str, Any]] = []
-    for line in txt.splitlines():
-        line = line.strip()
-        if not line:
-            continue
+    # 2026-11-30 按供应商分片：先读清单，逐片合并；清单不存在/损坏时回退旧单文件。
+    # 与 worker 的 mcpListingRows 同构，保证 MCP 本地模式与远端搜索结果一致。
+    texts: List[str] = []
+    mtxt = fetch_text("data/listings-index/manifest.json")
+    if mtxt:
         try:
-            row = json.loads(line)
+            man = json.loads(mtxt)
+            shards = man.get("shards") or []
+            if isinstance(shards, list) and shards:
+                for p in shards:
+                    t = fetch_text(str(p).lstrip("/"))
+                    if t:
+                        texts.append(t)
         except Exception:
-            continue  # 坏行跳过，绝不让一条脏数据打崩整个工具
-        if isinstance(row, dict):
-            out.append(row)
+            texts = []  # 清单损坏 → 落回单文件
+    if not texts:
+        t = fetch_text("data/listings-index.jsonl")
+        if t:
+            texts.append(t)
+    out: List[Dict[str, Any]] = []
+    for txt in texts:
+        for line in txt.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except Exception:
+                continue  # 坏行跳过，绝不让一条脏数据打崩整个工具
+            if isinstance(row, dict):
+                out.append(row)
     return out
 
 
@@ -5849,6 +5866,175 @@ def get_listing(listing_id: str = "") -> Dict[str, Any]:
     except Exception as e:
         return {"error": f"资产条目解析失败: {e}"}
     return {"found": True, "id": lid, "listing": rec}
+
+
+# --------------------------------------------------------------------------- #
+# 商品 / 供应商详情卡（2026-11-30）
+# 与 App ListingDetailScreen / 远程 worker 同一套字段口径：让 agent 界面像 App
+# 一样结构化呈现，而不是念一坨裸 JSON。翻译映射与 Strings.kt 的 listingMode /
+# listingAssetType 对齐；空值一律省略，不编造、不写 "null"。
+# --------------------------------------------------------------------------- #
+MFG_MODE_LABELS = {
+    "sell": "出售", "rent": "出租", "transfer_free": "无偿划转", "transfer": "转让",
+    "scrap": "报废处置", "lease_right": "租赁权", "auction": "拍卖",
+    "idle": "闲置", "lease": "招租",
+}
+MFG_ASSET_LABELS = {
+    "workshop": "厂房", "equipment": "设备", "real_estate": "房产/不动产",
+    "land": "土地", "storefront": "门面", "vehicle": "车辆",
+    "office": "办公设备", "other": "其他",
+}
+MFG_EVIDENCE_LABELS = {
+    "platform_verified": "政府公告核验",
+    "self_declared": "企业自述（人审公开，仍属自述）",
+}
+
+
+def _mfg_cell(v: Any) -> str:
+    """显式 null / 空值一律视为「无值」，绝不渲染成字面量 "null"。"""
+    if v is None:
+        return ""
+    if isinstance(v, str):
+        return v.strip()
+    return str(v)
+
+
+def _mfg_md(v: Any) -> str:
+    """表格单元格：转义竖线，避免破坏 Markdown 表格。"""
+    return _mfg_cell(v).replace("|", "\\|")
+
+
+def _mfg_price_text(price: Any) -> str:
+    if not isinstance(price, dict):
+        return ""
+    parts = []
+    for key, label, unit in (
+        ("price_wan", "售价", " 万元"), ("reference_price_wan", "参考价", " 万元"),
+        ("appraised_wan", "评估价", " 万元"), ("rent_yuan_month", "月租", " 元/月"),
+        ("floor_rent_yuan_month", "月租", " 元/月"), ("annual_rent_yuan", "年租", " 元/年"),
+    ):
+        s = _mfg_cell(price.get(key))
+        if s:
+            parts.append(label + " " + s + unit)
+    return "；".join(parts)
+
+
+def mfg_listing_card(payload: Dict[str, Any]) -> str:
+    p = payload or {}
+    if p.get("found") is False or not p.get("listing"):
+        return "## 商品详情\n\n" + (p.get("hint") or p.get("note") or
+               "这条商品不存在、未公开或已下架。可用 search_listings 重新检索公开条目。")
+    j = p.get("listing") or {}
+    reg = j.get("region") or {}
+    L = ["## 商品详情｜" + (_mfg_cell(j.get("asset_name")) or _mfg_cell(j.get("name")) or "（未申报名称）"), ""]
+    head = [
+        MFG_ASSET_LABELS.get(j.get("asset_type"), _mfg_cell(j.get("asset_type"))) if j.get("asset_type") else None,
+        _mfg_cell(j.get("publisher")) or None,
+        MFG_EVIDENCE_LABELS.get(j.get("evidence_level"), _mfg_cell(j.get("evidence_level"))) if j.get("evidence_level") else None,
+        ("更新 " + _mfg_cell(j.get("updated_at"))) if _mfg_cell(j.get("updated_at")) else None,
+    ]
+    head = [x for x in head if x]
+    if head:
+        L.append("\u3000".join(head))
+    L += ["| 字段 | 内容 |", "|---|---|"]
+
+    def row(label: str, v: Any) -> None:
+        s = _mfg_md(v)
+        if s:
+            L.append("| " + label + " | " + s + " |")
+
+    row("所在地区", " ".join(x for x in (_mfg_cell(reg.get(k)) for k in ("province", "city", "district")) if x))
+    row("详细地址", j.get("location"))
+    row("数量", j.get("quantity"))
+    row("土地面积", (_mfg_cell(j.get("land_area_sqm")) + " m²") if j.get("land_area_sqm") else "")
+    row("建筑面积", (_mfg_cell(j.get("building_area_sqm")) + " m²") if j.get("building_area_sqm") else "")
+    row("结构", j.get("structure"))
+    row("用途", j.get("intended_use"))
+    row("现状说明", j.get("condition_note"))
+    modes = j.get("disposal_modes")
+    row("处置方式", "、".join(MFG_MODE_LABELS.get(m, str(m)) for m in modes) if isinstance(modes, list) else "")
+    row("价格", _mfg_price_text(j.get("price")))
+    row("发布方", j.get("publisher"))
+    row("联系人", (j.get("contact") or {}).get("name"))
+    row("更新时间", j.get("updated_at"))
+    L.append("")
+    src = j.get("source") or {}
+    url = _mfg_cell(src.get("url"))
+    if url:
+        L.append("信息来源：" + ((_mfg_cell(src.get("publisher")) + " — ") if _mfg_cell(src.get("publisher")) else "") + url)
+    if _mfg_cell(j.get("disclaimer")):
+        L.append("> " + _mfg_cell(j.get("disclaimer")))
+    L.append("价格与公告时效以官方原文为准，平台不参与交易。")
+    return "\n".join(L)
+
+
+def mfg_listings_card(payload: Dict[str, Any]) -> str:
+    p = payload or {}
+    rows = p.get("listings") or []
+    L = ["## 商品检索｜命中 " + str(p.get("count") or 0) +
+         " 条，本页返回 " + str(p.get("returned") or len(rows)) + " 条", ""]
+    if not rows:
+        L.append(p.get("hint") or "没有命中公开条目。可换同义词（电脑↔计算机、出租↔招租）、去掉过滤条件，或按城市再试。")
+        return "\n".join(L)
+    L += ["| id | 商品 | 主体 | 地区 | 类型 | 处置 | 证据档 |", "|---|---|---|---|---|---|---|"]
+    for r in rows:
+        area = " ".join(x for x in (_mfg_cell(r.get(k)) for k in ("province", "city", "district")) if x)
+        modes = r.get("modes") or []
+        cells = [
+            _mfg_cell(r.get("id")), _mfg_cell(r.get("name")), _mfg_cell(r.get("publisher")), area,
+            MFG_ASSET_LABELS.get(r.get("asset_type"), _mfg_cell(r.get("asset_type"))) if r.get("asset_type") else "",
+            "/".join(MFG_MODE_LABELS.get(m, str(m)) for m in modes) if isinstance(modes, list) else "",
+            MFG_EVIDENCE_LABELS.get(r.get("evidence"), _mfg_cell(r.get("evidence"))) if r.get("evidence") else "",
+        ]
+        L.append("| " + " | ".join(_mfg_md(x) for x in cells) + " |")
+    L += ["", "用 `get_listing(listing_id=<id>)` 取单件完整详情。",
+          "只返回已公开条目；价格与公告时效以 source_url 官方原文为准，平台不参与交易。"]
+    return "\n".join(L)
+
+
+def mfg_vendor_card(payload: Dict[str, Any]) -> str:
+    p = payload or {}
+    if p.get("error"):
+        return "## 供应商档案\n\n" + (p.get("hint") or "未找到该主体。可用 search_vendors 按名称/城市再试一次。")
+    # 本地 npm 侧是 {vendor:{...}}；兼容远端 handleRec 的 {id, company, ...} 直接展开。
+    v = p.get("vendor") or p
+    L = ["## 供应商档案｜" + (_mfg_cell(v.get("company") or v.get("name")) or "（未收录）"), ""]
+    reg = v.get("region") or {}
+    head = [
+        ("`" + _mfg_cell(v.get("token") or v.get("id")) + "`") if _mfg_cell(v.get("token") or v.get("id")) else None,
+        _mfg_cell(v.get("category")) or None,
+        " ".join(x for x in (_mfg_cell(reg.get(k)) for k in ("province", "city", "district")) if x) or None,
+        _mfg_cell(v.get("status")) or None,
+    ]
+    head = [x for x in head if x]
+    if head:
+        L.append("\u3000".join(head))
+    L += ["| 字段 | 内容 |", "|---|---|"]
+
+    def row(label: str, val: Any) -> None:
+        s = _mfg_md(val)
+        if s:
+            L.append("| " + label + " | " + s + " |")
+
+    row("企业性质", v.get("entity_type"))
+    row("地址", v.get("address"))
+    kws = v.get("keywords") or []
+    row("能力关键词", "、".join(_mfg_cell(x) for x in kws if _mfg_cell(x)) if isinstance(kws, list) else "")
+    certs = v.get("certifications") or []
+    if isinstance(certs, list):
+        row("认证", "、".join(
+            (_mfg_cell(c.get("name")) + ("（自述）" if c.get("evidence") == "self_declared" else ""))
+            if isinstance(c, dict) else _mfg_cell(c) for c in certs))
+    ind = v.get("industry") or {}
+    if isinstance(ind, dict) and (ind.get("path") or ind.get("name")):
+        row("国标行业", ind.get("path") or ind.get("name"))
+    row("官网", v.get("website"))
+    row("认证时间", v.get("verified_at"))
+    L.append("")
+    if _mfg_cell(v.get("note")):
+        L.append("> " + _mfg_cell(v.get("note")))
+    L.append("电话号码是一条一个额度的取证动作，见回执 `structuredContent`；灯牌说明核验程度，不代表平台评级。")
+    return "\n".join(L)
 
 
 # --------------------------------------------------------------------------- #
@@ -6935,13 +7121,25 @@ def _serve_tool_call(params: Dict[str, Any], mid: Any) -> None:
         # 成本翻倍 —— 实测出现过 35745 ms 这种远超单项之和的离群值。
         _await_warm()
         res = _dispatch(name, (params or {}).get("arguments") or {})
-        payload = {
-            "jsonrpc": "2.0", "id": mid,
-            "result": {
-                "content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}],
-                "isError": isinstance(res, dict) and "error" in res,
-            },
-        }
+        # 商品/供应商详情走「事实卡」式返回：content[0].text 是排好版的 Markdown
+        # （客户端渲染的就是它），structuredContent 保留完整 JSON 供精确取值 ——
+        # 与远程 worker 的 get_entity_risk 同构，让 agent 界面像 App 一样结构化呈现。
+        card_text = None
+        if name == "search_listings":
+            card_text = mfg_listings_card(res)
+        elif name == "get_listing":
+            card_text = mfg_listing_card(res)
+        elif name == "get_vendor":
+            card_text = mfg_vendor_card(res)
+        if card_text is not None:
+            result = {
+                "content": [{"type": "text", "text": card_text}],
+                "structuredContent": res,
+            }
+        else:
+            result = {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}]}
+        result["isError"] = isinstance(res, dict) and "error" in res
+        payload = {"jsonrpc": "2.0", "id": mid, "result": result}
     except BaseException as e:      # noqa: BLE001 —— 线程里必须兜住一切
         payload = {
             "jsonrpc": "2.0", "id": mid,
