@@ -342,7 +342,7 @@ def _recall_for_sourcing(text: str, top_k: int = 200, pack_id: str | None = None
 # 都对齐到这个值，发布前的一致性闸门会校验它们没有漂移。
 # 读不到 package.json 时的兜底值 —— 改版本时**必须**和 package.json 一起改，
 # 否则 check_version.py 会报错（这就是它的用途）。
-VERSION_FALLBACK = "1.13.3"
+VERSION_FALLBACK = "1.13.4"
 
 
 def _pkg_version() -> str:
@@ -5801,11 +5801,15 @@ def _seg_zh(text: str) -> List[str]:
 
 
 def search_listings(query: str = "", city: str = "", asset_type: str = "",
-                    disposal_mode: str = "", limit: int = 20) -> Dict[str, Any]:
-    """按关键词/城市/资产类型/处置方式检索已公开的资产条目。
+                    disposal_mode: str = "", supplier: str = "",
+                    limit: int = 20) -> Dict[str, Any]:
+    """按关键词/城市/资产类型/处置方式/主体检索已公开的资产条目。
 
     关键词支持中文自然语言：连写的「政府闲置资产」「打印机出租」会先按同义词
     词面切词，再整组展开匹配（打印↔打印机、出租↔招租、电脑↔计算机）。
+
+    `supplier` 传供应商 8 位 token（get_vendor 的 id）或企业名片段，用于
+    「进店看货架」；只给 supplier 不给 query 时列出该家全部公开条目。
     """
     limit = max(1, min(int(limit or 20), 100))
     rows = _listings_face()
@@ -5813,8 +5817,14 @@ def search_listings(query: str = "", city: str = "", asset_type: str = "",
     # 先按空白切，再对每段做中文最大匹配；空 query 不产生任何 token。
     raw_tokens = [t for seg in q.split() for t in _seg_zh(seg)]
     c = (city or "").strip().lower()
+    s = (supplier or "").strip().lower()
     hits = []
     for r in rows:
+        if s:
+            sid = str(r.get("supplier_id") or "").lower()
+            pub = str(r.get("publisher") or "").lower()
+            if not (sid == s or sid.startswith(s + "-") or s in pub):
+                continue
         if c and not any(c in str(r.get(k) or "").lower()
                          for k in ("province", "city", "district")):
             continue
@@ -5826,10 +5836,14 @@ def search_listings(query: str = "", city: str = "", asset_type: str = "",
         # 比仅拼检索面字段更全：公告里写「台式计算机」而用户常问「电脑」。
         hay = " ".join(str(v) for v in r.values() if v is not None).lower()
         # 每个 token 展开成同义词组，组内任一命中即算该词命中（OR），记录命中词数。
-        matched = sum(
-            1 for tok in raw_tokens
-            if any(w in hay for w in _listing_syn_group(tok))
-        )
+        # 无 query 时：给了 supplier 就算命中（货架语义），否则不命中（不刷全量）。
+        if raw_tokens:
+            matched = sum(
+                1 for tok in raw_tokens
+                if any(w in hay for w in _listing_syn_group(tok))
+            )
+        else:
+            matched = 1 if s else 0
         if matched:
             hits.append((matched, r))
     # 词间 AND 优先：全词命中的排前且只留这些；无全命中时降级为 OR（按命中数降序），
@@ -5844,8 +5858,11 @@ def search_listings(query: str = "", city: str = "", asset_type: str = "",
         "returned": min(len(hits_out), limit),
         "listings": hits_out[:limit],
         "query_tokens": raw_tokens,
-        "match_mode": "and" if full else ("or" if raw_tokens else "all"),
-        "note": "只返回已公开的条目；企业自述草稿须平台人审后才进入检索面。"
+        "supplier": s or None,
+        "match_mode": ("supplier" if s and not raw_tokens
+                       else ("and" if full else ("or" if raw_tokens else "all"))),
+        "note": ("已按主体筛选（token 或企业名）；" if s else "") +
+                "只返回已公开的条目；企业自述草稿须平台人审后才进入检索面。"
                 "价格与公告时效以 source_url 官方原文为准，平台不参与交易。",
     }
 
@@ -6022,10 +6039,15 @@ def mfg_vendors_card(payload: Dict[str, Any]) -> str:
 def mfg_listings_card(payload: Dict[str, Any]) -> str:
     p = payload or {}
     rows = p.get("listings") or []
-    L = ["## 商品检索｜命中 " + str(p.get("count") or 0) +
+    L = ["## 商品检索" + ("（主体：" + _mfg_cell(p.get("supplier")) + "）" if p.get("supplier") else "") +
+         "｜命中 " + str(p.get("count") or 0) +
          " 条，本页返回 " + str(p.get("returned") or len(rows)) + " 条", ""]
     if not rows:
-        L.append(p.get("hint") or "没有命中公开条目。可换同义词（电脑↔计算机、出租↔招租）、去掉过滤条件，或按城市再试。")
+        if p.get("supplier"):
+            L.append("该主体当前没有公开商品条目。企业自述条目要经平台人审通过才进检索面；"
+                     "草稿只有供应商本人在 App/控制台的「我的商品」里看得到。")
+        else:
+            L.append(p.get("hint") or "没有命中公开条目。可换同义词（电脑↔计算机、出租↔招租）、去掉过滤条件，或按城市再试。")
         return "\n".join(L)
     L += ["| id | 商品 | 主体 | 地区 | 类型 | 处置 | 证据档 |", "|---|---|---|---|---|---|---|"]
     for r in rows:
@@ -6082,6 +6104,31 @@ def mfg_vendor_card(payload: Dict[str, Any]) -> str:
     row("官网", v.get("website"))
     row("认证时间", v.get("verified_at"))
     L.append("")
+    # 商品货架（2026-11-30）：与 App 灯牌详情同构，只列已公开条目。
+    shelf = p.get("shelf") or {}
+    items = shelf.get("items") or []
+    if isinstance(items, list) and items and int(shelf.get("count") or 0) > 0:
+        total = int(shelf.get("count") or len(items))
+        L.append("### 商品货架｜" + str(total) + " 件公开条目"
+                 + ("（下列前 " + str(len(items)) + " 件）" if total > len(items) else ""))
+        L.append("")
+        L += ["| id | 商品 | 类型 | 处置 | 地区 |", "|---|---|---|---|---|"]
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            area = " ".join(x for x in (_mfg_cell(it.get(k)) for k in ("province", "city", "district")) if x)
+            modes = it.get("modes") or []
+            cells = [
+                _mfg_cell(it.get("id")), _mfg_cell(it.get("name")),
+                MFG_ASSET_LABELS.get(it.get("asset_type"), _mfg_cell(it.get("asset_type"))) if it.get("asset_type") else "",
+                "/".join(MFG_MODE_LABELS.get(m, str(m)) for m in modes) if isinstance(modes, list) else "",
+                area,
+            ]
+            L.append("| " + " | ".join(_mfg_md(x) for x in cells) + " |")
+        L.append("")
+        tok = _mfg_cell(v.get("token") or v.get("id")) or ""
+        L.append("用 `search_listings(supplier=\"" + tok + "\")` 看该家全部货架；`get_listing(listing_id=<id>)` 取单件详情。")
+        L.append("")
     if _mfg_cell(v.get("note")):
         L.append("> " + _mfg_cell(v.get("note")))
     L.append("电话号码是一条一个额度的取证动作，见回执 `structuredContent`；灯牌说明核验程度，不代表平台评级。")
@@ -6388,12 +6435,15 @@ TOOLS = [
         "name": "search_listings",
         "description": "检索供应商/行政事业单位公开的**资产条目**（闲置办公楼、厂房、门面、"
                        "电脑与办公设备等可租可售/待处置资产）。首批样板来自贵州政府公开公告。"
-                       "只返回已公开条目，企业自述草稿不进检索面。命中后用 get_listing 取完整字段，"
-                       "并以 source_url 官方公告为准；平台不参与交易。",
+                       "只返回已公开条目，企业自述草稿不进检索面。看『某一家企业的全部商品货架』"
+                       "传 supplier（get_vendor 的 8 位 id 或企业名），只给 supplier 不给 query 即列该家全部。"
+                       "命中后用 get_listing 取完整字段，并以 source_url 官方公告为准；平台不参与交易。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "关键词，如『铜仁 闲置厂房』『电脑』"},
+                "supplier": {"type": "string",
+                             "description": "主体筛选：供应商 8 位 token（get_vendor 的 id）或企业名片段"},
                 "city": {"type": "string", "description": "城市/区县，子串匹配"},
                 "asset_type": {"type": "string", "enum": ["real_estate", "equipment", "vehicle", "land", "other"],
                                "description": "资产大类"},
@@ -7057,13 +7107,15 @@ def _dispatch_inner(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             if _ids:
                 return get_vendors(_ids, args.get("gb", ""))
             _res = get_vendor(args.get("id", ""), args.get("gb", ""))
-            # 主体视角的可发现性：挂了资产条目的主体在返回体里带 listings_count，
-            # Agent 可据此转 search_listings(listing 的 supplier_id 检索面)。
+            # 主体视角的可发现性：挂了资产条目的主体在返回体里带 listings_count +
+            # 货架摘要（前 5 条），Agent 可直接回答「这家有什么货」，再按需
+            # search_listings(supplier=…) 翻全量。与远端 worker 的 shelf 同构。
             if isinstance(_res, dict) and isinstance(_res.get("vendor"), dict):
                 _sid = _res["vendor"].get("id") or ""
-                _res["listings_count"] = sum(
-                    1 for r in _listings_face() if r.get("supplier_id") == _sid
-                )
+                _rows = [r for r in _listings_face() if r.get("supplier_id") == _sid]
+                _res["listings_count"] = len(_rows)
+                if _rows:
+                    _res["shelf"] = {"count": len(_rows), "items": _rows[:5]}
             return _res
         if name == "lookup_uscc":
             return lookup_uscc(args.get("uscc", ""),
@@ -7075,6 +7127,7 @@ def _dispatch_inner(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 query=args.get("query", ""), city=args.get("city", ""),
                 asset_type=args.get("asset_type", ""),
                 disposal_mode=args.get("disposal_mode", ""),
+                supplier=args.get("supplier", "") or args.get("supplier_id", ""),
                 limit=args.get("limit", 20),
             )
         if name == "get_listing":
