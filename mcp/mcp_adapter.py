@@ -35,7 +35,29 @@ import threading
 import time
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.environ.get("BEACON_REPO") or os.path.dirname(_HERE)
+
+
+def default_repo(here: str = _HERE) -> str:
+    """默认仓库 = 包目录的上一级，**但仅当它确实含 data/gb**；否则返回空串（联网模式）。
+
+    为什么必须验证（2026-12-01，功能测试 CI 首跑抓到）
+    ----------------------------------------------------
+    此前无条件把上一级当仓库。npm 安装时上一级是 node_modules、Docker 镜像里是
+    /app，都没有 data/gb。而 server.py 的 `_detect_repo` 见 BEACON_REPO 非空就
+    **不再验证**，于是 REPO 指向一个没有数据的目录：
+      · `_server_search` 在 REPO 为真时直接 return None（仓库模式本该读本地分片）；
+      · 整片路由 2026-11-03 已下线，本地分片读不到；
+      · 连 server_unavailable 的如实报错也因 `not REPO` 条件被跳过。
+    结果：search_vendors **静默回 0 条**，看起来像「库里没有」。http / stdio 两条链路
+    不注入 BEACON_REPO，所以只有走本适配层的严格分帧客户端中招。
+    判据与 server.py `_detect_repo` 同一：data/gb 存在才算仓库。
+    用户显式传 BEACON_REPO 时原样尊重（那是调用方自己的选择）。
+    """
+    parent = os.path.dirname(os.path.abspath(here))
+    return parent if os.path.isdir(os.path.join(parent, "data", "gb")) else ""
+
+
+REPO = os.environ.get("BEACON_REPO") or default_repo()
 SERVER = os.path.join(_HERE, "server.py")
 MASK = os.environ.get("BEACON_MASK_PHONE", "1")
 

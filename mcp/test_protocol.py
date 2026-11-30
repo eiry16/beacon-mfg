@@ -302,6 +302,39 @@ def test_adapter():
             proc.kill()
 
 
+def test_adapter_repo_default():
+    """adapter 的默认仓库判定：父目录没有 data/gb 时绝不能冒充仓库（2026-12-01）。
+
+    这是 CI 首跑抓到的真缺陷：npm 安装位（上一级 = node_modules）被当成仓库注入
+    BEACON_REPO，server.py 据此关掉服务端检索，search 静默回 0 条。
+    本机仓库里父目录就是仓库根，这条用例在本地永远绿 —— 只有 CI（无 data/gb）
+    能抓到 adapter 链路的 0 命中；所以这里直接测判定函数，不依赖目录布局。
+    """
+    import importlib.util
+    import os
+    import tempfile
+    print("\n[adapter] 默认仓库判定")
+    spec = importlib.util.spec_from_file_location("_beacon_adapter_t", ADAPTER)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    with tempfile.TemporaryDirectory() as d:
+        pkg = os.path.join(d, "node_modules", "beacon-mfg-mcp")
+        os.makedirs(pkg)
+        _check("adapter default_repo：npm 安装位（父目录无 data/gb）→ 空串，走联网",
+               mod.default_repo(pkg) == "", repr(mod.default_repo(pkg)))
+        # git clone 形态：<root>/mcp/，<root>/data/gb 存在 → 仓库根
+        root = os.path.join(d, "beacon-mfg")
+        os.makedirs(os.path.join(root, "data", "gb"))
+        _check("adapter default_repo：父目录含 data/gb → 返回父目录",
+               os.path.normcase(mod.default_repo(os.path.join(root, "mcp"))) == os.path.normcase(root),
+               repr(mod.default_repo(os.path.join(root, "mcp"))))
+    repo_root = os.path.dirname(HERE)
+    if os.path.isdir(os.path.join(repo_root, "data", "gb")):
+        _check("adapter default_repo：本仓库 mcp/ → 仓库根",
+               os.path.normcase(mod.default_repo(HERE)) == os.path.normcase(repo_root),
+               repr(mod.default_repo(HERE)))
+
+
 def test_dead_proxy():
     """死代理容错：环境里配了**不可用**代理时，仍应直连成功（回归 #100086）。
 
@@ -578,6 +611,7 @@ def main():
     else:
         print("\n[2/3] stdio  (跳过，加 --stdio 启用)")
         print("[3/3] adapter (跳过，加 --adapter 启用)")
+    test_adapter_repo_default()
     test_dead_proxy()
 
     passed = sum(1 for _, ok, _ in _results if ok)
