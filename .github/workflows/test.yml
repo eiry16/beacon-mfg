@@ -1,0 +1,40 @@
+name: MCP functional tests
+
+# 2026-12-01 起：每次 push（所有分支）与 PR 都跑公开面能跑的功能测试。
+#
+# 为什么只有两项：本仓库是「MCP 最小分发面」，只含 mcp/ + skills/rfq-kernel/。
+# 边缘 Worker（pages/_worker.js）、后端（server/）、流水线（scripts/）的测试都在
+# 本地由 scripts/run_tests.py 跑、由 pre-push 钩子强制；公开 CI 只守公开的那部分。
+# 这两项覆盖的正是 npm / git 安装的用户实际走的链路：
+#   · mcp/check_release.py —— 版本三处 + 工具清单三处（server.py TOOLS / README /
+#     test_protocol EXPECT_TOOLS）一致，与发版闸门同一份判据，但提前到每次 push。
+#   · mcp/test_protocol.py --stdio --adapter —— 三条链路（HTTP / stdio / 适配层）
+#     握手 + 工具齐全 + 真实检索有结果。CI 里没有 data/gb，server.py 会判定
+#     REPO=None 走纯联网 —— 和用户 npm install 之后的运行形态完全一样。
+on:
+  push:
+    branches: ["**"]
+    tags: ["mcp-v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 发版元数据一致性（版本三处 + 工具清单三处）
+        run: python3 mcp/check_release.py
+
+      - name: 协议回归（http / stdio / adapter，纯联网模式）
+        run: python3 mcp/test_protocol.py --stdio --adapter
+        env:
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: utf-8

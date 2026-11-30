@@ -51,7 +51,7 @@ __pycache__/
 .venv/
 venv/
 
-# CI：两个发布 workflow + 一个公开面边界守卫（为普通 push 兜底，见脚本注释）
+# CI：两个发布 workflow + 公开面边界守卫 + 功能测试（为普通 push 兜底，见各 workflow 注释）
 .github/*
 !.github/workflows/
 !.github/scripts/
@@ -59,6 +59,7 @@ venv/
 !.github/workflows/mcp-release.yml
 !.github/workflows/npm-publish.yml
 !.github/workflows/repo-boundary.yml
+!.github/workflows/test.yml
 .github/scripts/*
 !.github/scripts/check_repo_boundary.py
 

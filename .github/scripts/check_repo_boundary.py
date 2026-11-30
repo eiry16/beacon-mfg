@@ -37,6 +37,9 @@ ALLOW_EXACT = frozenset({
     ".github/workflows/mcp-release.yml",
     ".github/workflows/npm-publish.yml",
     ".github/workflows/repo-boundary.yml",
+    # 2026-12-01 加：每次 push / PR 跑 mcp/check_release.py + mcp/test_protocol.py。
+    # 守的是公开面自身（版本/工具清单漂移、三条链路握手），不涉及任何数据面或后端。
+    ".github/workflows/test.yml",
     ".github/scripts/check_repo_boundary.py",
 })
 
