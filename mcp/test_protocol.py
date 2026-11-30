@@ -60,6 +60,22 @@ def _check(name, ok, detail=""):
     return ok
 
 
+def _tool_body(resp):
+    """取 tools/call 回执里的业务 JSON。
+
+    卡片化工具（search_vendors / search_listings / get_listing / get_vendor）
+    把 Markdown 放 content[0].text、完整 JSON 放 structuredContent；
+    未卡片化的工具仍只有 JSON 文本。两条路都兼容。
+    """
+    if not resp or "result" not in resp:
+        return None
+    result = resp["result"] or {}
+    sc = result.get("structuredContent")
+    if isinstance(sc, dict):
+        return sc
+    return json.loads(result["content"][0]["text"])
+
+
 def _child_env():
     env = dict(os.environ)
     env.setdefault("BEACON_MASK_PHONE", "1")
@@ -100,8 +116,8 @@ def _assert_tools_and_search(call, label):
         n, err, data = 0, "", None
         if r3 and "result" in r3:
             try:
-                data = json.loads(r3["result"]["content"][0]["text"])
-                n = len(data.get("results", []))
+                data = _tool_body(r3)
+                n = len(data.get("results", []) or data.get("hits", []))
             except Exception as e:
                 err = "解析失败 %s" % e
         else:
@@ -322,7 +338,8 @@ def test_dead_proxy():
         n, err = 0, ""
         if r and "result" in r:
             try:
-                n = len(json.loads(r["result"]["content"][0]["text"]).get("results", []))
+                _b = _tool_body(r)
+                n = len((_b or {}).get("results", []) or (_b or {}).get("hits", []))
             except Exception as e:
                 err = "解析失败 %s" % e
         else:

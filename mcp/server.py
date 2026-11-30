@@ -342,7 +342,7 @@ def _recall_for_sourcing(text: str, top_k: int = 200, pack_id: str | None = None
 # 都对齐到这个值，发布前的一致性闸门会校验它们没有漂移。
 # 读不到 package.json 时的兜底值 —— 改版本时**必须**和 package.json 一起改，
 # 否则 check_version.py 会报错（这就是它的用途）。
-VERSION_FALLBACK = "1.13.2"
+VERSION_FALLBACK = "1.13.3"
 
 
 def _pkg_version() -> str:
@@ -5968,6 +5968,57 @@ def mfg_listing_card(payload: Dict[str, Any]) -> str:
     return "\n".join(L)
 
 
+def mfg_vendors_card(payload: Dict[str, Any]) -> str:
+    """供应商检索的 Markdown 列表卡（与远程 worker 的 mcpVendorsCard 同构）。
+
+    远程 hits 用短键（co/dist/cl），本地 results 用长键（company/...），
+    这里做双键兼容，避免两处逻辑漂移。
+    """
+    p = payload or {}
+    if p.get("error"):
+        return "## 供应商检索\n\n" + (p.get("hint") or "检索失败，请稍后重试或换查询词。")
+    rows = list(p.get("hits") or p.get("results") or [])
+    total = int(p.get("total_matched") or 0)
+    shown = int(p.get("returned") or len(rows))
+    L = ["## 供应商检索｜命中 " + str(total) + " 条，本页返回 " + str(shown) + " 条", ""]
+    if rows:
+        L += ["| id | 企业 | 地区 | 国标小类 | 灯牌 | 相关能力/产品 |", "|---|---|---|---|---|---|"]
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            area = " ".join(x for x in (_mfg_cell(r.get("city")), _mfg_cell(r.get("dist"))) if x)
+            kinds: List[str] = []
+            proc = r.get("proc") or r.get("processes") or []
+            mat = r.get("mat") or r.get("materials") or []
+            prod = r.get("products") or []
+            if isinstance(proc, list) and proc:
+                kinds.append(f"工艺 {len(proc)} 项")
+            if isinstance(mat, list) and mat:
+                kinds.append(f"材料 {len(mat)} 项")
+            if isinstance(prod, list) and prod:
+                kinds.append(_mfg_cell(prod[0]))
+            cells = [
+                _mfg_cell(r.get("token") or r.get("id")),
+                _mfg_cell(r.get("co") or r.get("company") or r.get("name")),
+                area, _mfg_cell(r.get("gb")), _mfg_cell(r.get("cl")),
+                "；".join(kinds),
+            ]
+            L.append("| " + " | ".join(_mfg_md(x) for x in cells) + " |")
+        L += ["", "用 `get_vendor(id=<id>)` 取单家完整档案（含联系方式，按条计额度）。"]
+    hint = p.get("hint")
+    if hint:
+        L += ["", "> " + str(hint).replace("\n", "\n> ")]
+    notes: List[str] = []
+    if total > 0 and shown > 0:
+        notes.append("total_matched 是「词面 ∪ 能力键」的并集条数，不是已核实该行业的企业数；score 只用于排序，不代表相关度。")
+    cap_auto = p.get("cap_auto") or []
+    if isinstance(cap_auto, list) and cap_auto:
+        notes.append("本次排序已用能力域加权：" + "、".join(str(x) for x in cap_auto) + "（只影响排序，不改变召回面）。")
+    if notes:
+        L += [""] + ["- " + n for n in notes]
+    return "\n".join(L)
+
+
 def mfg_listings_card(payload: Dict[str, Any]) -> str:
     p = payload or {}
     rows = p.get("listings") or []
@@ -7125,7 +7176,9 @@ def _serve_tool_call(params: Dict[str, Any], mid: Any) -> None:
         # （客户端渲染的就是它），structuredContent 保留完整 JSON 供精确取值 ——
         # 与远程 worker 的 get_entity_risk 同构，让 agent 界面像 App 一样结构化呈现。
         card_text = None
-        if name == "search_listings":
+        if name == "search_vendors":
+            card_text = mfg_vendors_card(res)
+        elif name == "search_listings":
             card_text = mfg_listings_card(res)
         elif name == "get_listing":
             card_text = mfg_listing_card(res)
