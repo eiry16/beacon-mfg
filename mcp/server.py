@@ -342,7 +342,7 @@ def _recall_for_sourcing(text: str, top_k: int = 200, pack_id: str | None = None
 # 都对齐到这个值，发布前的一致性闸门会校验它们没有漂移。
 # 读不到 package.json 时的兜底值 —— 改版本时**必须**和 package.json 一起改，
 # 否则 check_version.py 会报错（这就是它的用途）。
-VERSION_FALLBACK = "1.13.4"
+VERSION_FALLBACK = "1.13.5"
 
 
 def _pkg_version() -> str:
@@ -2065,7 +2065,7 @@ def _shelf_recall(q: str, limit: int = 5) -> List[Dict[str, Any]]:
     scored: List[tuple] = []
     for r in _gb_shelf():
         nm = (r["name"] or "").lower()
-        path = (r["path"] or "").lower()
+        # path 只随结果回传供 LLM 判断语义，不参与字面打分（2026-12-01 清掉死变量）
         s = 100 if (ql and ql in nm) else 0
         bi = sum(1 for g in grams if g in nm) if grams else 0
         if bi:
