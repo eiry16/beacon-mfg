@@ -41,6 +41,9 @@ ALLOW_EXACT = frozenset({
     # 守的是公开面自身（版本/工具清单漂移、三条链路握手），不涉及任何数据面或后端。
     ".github/workflows/test.yml",
     ".github/scripts/check_repo_boundary.py",
+    # 2026-12-04 加：品牌标识图标（App 启动器 PNG），供 WorkBuddy / DSH 连接器市场卡片展示。
+    # 纯静态品牌素材，不含数据、代码或凭据；不进入 MCP 运行路径。
+    "connectors/beacon-mfg/icon.png",
 })
 
 # 允许的目录前缀：MCP 包本体 + 寻源内核（npm prepack 从这里拷贝，缺了三个寻源工具会降级）
