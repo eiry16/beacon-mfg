@@ -342,7 +342,7 @@ def _recall_for_sourcing(text: str, top_k: int = 200, pack_id: str | None = None
 # 都对齐到这个值，发布前的一致性闸门会校验它们没有漂移。
 # 读不到 package.json 时的兜底值 —— 改版本时**必须**和 package.json 一起改，
 # 否则 check_version.py 会报错（这就是它的用途）。
-VERSION_FALLBACK = "1.13.5"
+VERSION_FALLBACK = "1.13.6"
 
 
 def _pkg_version() -> str:
@@ -6628,9 +6628,9 @@ TOOLS = [
 ]
 
 
-CONSOLE_BASE = "https://beacon-mfg.pages.dev/console/"
-AGENT_API_BASE = "https://beacon-mfg.pages.dev/api"
-AGENT_CONTRACT_URL = "https://beacon-mfg.pages.dev/agent-onboard.json"
+CONSOLE_BASE = "https://beacon-mfg.win/console/"
+AGENT_API_BASE = "https://beacon-mfg.win/api"
+AGENT_CONTRACT_URL = "https://beacon-mfg.win/agent-onboard.json"
 
 
 def vendor_onboarding(supplier_id: str = "", company: str = "",

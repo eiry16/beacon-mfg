@@ -2,7 +2,7 @@
 
 [![eiry16/beacon-mfg MCP server](https://glama.ai/mcp/servers/eiry16/beacon-mfg/badges/score.svg)](https://glama.ai/mcp/servers/eiry16/beacon-mfg)
 
-**English**: Read-only MCP server for finding **Chinese suppliers, manufacturers and business entities** — 210k+ records across all GB/T 4754 industries, bilingual CN/EN, USCC-verified, with an RFQ sourcing kernel. Free, no API key. **No install**: connect to the hosted Streamable HTTP endpoint `https://beacon-mfg.pages.dev/mcp`; or run locally with `npx -y beacon-mfg-mcp`.
+**English**: Read-only MCP server for finding **Chinese suppliers, manufacturers and business entities** — 210k+ records across all GB/T 4754 industries, bilingual CN/EN, USCC-verified, with an RFQ sourcing kernel. Free, no API key. **No install**: connect to the hosted Streamable HTTP endpoint `https://beacon-mfg.win/mcp`; or run locally with `npx -y beacon-mfg-mcp`.
 
 让任意支持 MCP 的主流 agent（Claude Desktop / Cline / Continue / 常见 MCP 客户端 等）能够**检索与调用**
 灯塔工厂供应商名录，**无需 clone 整个仓库、无需任何密钥、无需第三方依赖**。
@@ -13,7 +13,7 @@
 > 联网模式存本机 `~/.beacon-mfg/notes/` 不上传云端）。
 
 > **两种接入形态，工具数不同**：
-> - **远程端点**（`https://beacon-mfg.pages.dev/mcp`，Streamable HTTP，无需安装）——
+> - **远程端点**（`https://beacon-mfg.win/mcp`，Streamable HTTP，无需安装）——
 >   提供 11 个工具：`search_vendors`（支持 `cap` / `caps` 能力域定向）/ `get_vendor` /
 >   `get_capability_card`，检索辅助 `suggest_filters`（轻量版：原话拆词 → 候选词、
 >   gb 码与能力域键，不依赖 5.9MB 货架）与 `list_industries`（轻量货架：418 个有企业的
@@ -32,8 +32,10 @@
 >
 > 远程端点没上的工具**不会出现在 `tools/list` 里**（让 agent 看不到，比让它调了才报错好）。
 >
-> 服务卡（机器可读发现，SEP-2127）：`https://beacon-mfg.pages.dev/.well-known/mcp.json`
+> 服务卡（机器可读发现，SEP-2127）：`https://beacon-mfg.win/.well-known/mcp.json`
 > —— **知道域名就能拿到端点、协议版本与文档地址**，不必先读这份 README。
+> 服务卡按访问域名回地址：旧地址 `https://beacon-mfg.pages.dev/mcp` 也永久保留，
+> 已配置的用户不用改配置，两边是同一个服务。
 > 契约与验收清单见 https://github.com/eiry16/beacon-mfg/blob/main/mcp/MCP_HTTP.md。
 
 ## 提供的 tool（共 15 个：11 个只读检索 + 1 个身份自助 + 1 个入驻入口 + 2 个留言区读写）
@@ -59,6 +61,11 @@
 > **托管端点比本地包多一个工具**：`get_entity_risk`（政务事实卡，按 18 位 USCC 取
 > 税务/司法/处罚事实）。它读的是云端 R2 上的主体分片，本地 stdio 没有这份数据，
 > 所以不随 npm 包分发。契约见 `MCP_HTTP.md` §4.9。
+
+> **托管端点另有握手工具**：`handshake_start` / `handshake_status`（与已开通
+> 「智能体接待」的商户机器人对话，投递 + 查回复）。它依赖平台侧的会话存储与
+> 商户签发的 bot token，本地 stdio 包不含这两个工具。P1 阶段仅对已绑定机器人的
+> 商户开放，契约见 `docs/HANDSHAKE_V1.md`。
 
 后三个构成「采购寻源」多轮会话链路 `start_sourcing → answer_sourcing → refine_sourcing`，同样只读。
 
@@ -159,55 +166,63 @@ npx beacon-mfg-mcp logout     # 解绑本机令牌
 
 ## 安装 / 接入
 
-服务是**零第三方依赖**的单文件（`server.py`，仅用 Python 标准库），只需 Python 3.8+。
+**默认走托管端点，零安装**：`https://beacon-mfg.win/mcp`（Streamable HTTP，
+无需密钥、无需 clone、无需 Python）。本地 stdio 只在离线/调试时用，见文末。
 
-### 方式一 · npm 安装（推荐：无需 clone、无需填路径）
+### 一行提示词安装（推荐给普通用户）
+
+把下面这段直接发给 WorkBuddy（或任意能改 MCP 配置的 Agent），它会自己写好配置：
+
+> 帮我在 WorkBuddy 接入 BeaconMFG MCP：在 `~/.workbuddy/mcp.json` 的 `mcpServers` 里合入
+> `{"beacon-mfg":{"type":"streamable-http","name":"beacon-mfg","url":"https://beacon-mfg.win/mcp","disabled":false}}`，
+> 不要覆盖已有服务，不要装 npm 包、不要装 Python、不要写 `cmd /c`。保存后告诉我怎么点信任和重启。
+
+用户只需点一次「信任」+ 重启，再**新开一个会话**（工具清单是会话启动时快照的）。
+改过配置里任何字段（command/args/env/url）都会让审批哈希变化，旧信任作废须重新点。
+
+### 手工配置（WorkBuddy 或其他 MCP 客户端）
+
+WorkBuddy：左侧「连接器」→「自定义连接器」→「配置 MCP」，在 JSON 编辑器里合入：
+
+```jsonc
+{
+  "mcpServers": {
+    "beacon-mfg": {
+      "type": "streamable-http",
+      "name": "beacon-mfg",
+      "url": "https://beacon-mfg.win/mcp",
+      "disabled": false
+    }
+  }
+}
+```
+
+> ⚠️ **`type` 必须写 `streamable-http`（带连字符）**。UI 文案里看到的 `streamableHttp`/`http`
+> 是别名，写进 `~/.workbuddy/mcp.json` 会连不上。开放平台**连接器包**里的 `mcp.json`
+> 用官方字段 `streamableHttp`（驼峰）——两套配置的写法不同，别互相抄。
+
+其他客户端按各自文档填 Streamable HTTP 地址即可。服务卡（机器可读发现）：
+`https://beacon-mfg.win/.well-known/mcp.json`。
+
+### 本地 stdio（仅离线 / 调试用）
+
+服务本体是零依赖单文件 `server.py`（Python 3.8+ 标准库）。需要 `account`/留言区工具、
+或要调试仓库代码时才用；货架可能比托管端点滞后。
 
 ```bash
 npm i -g beacon-mfg-mcp
 ```
 
-**macOS / Linux**：
+**macOS / Linux**：`{ "mcpServers": { "beacon-mfg": { "command": "beacon-mfg-mcp", "args": [] } } }`
 
-```jsonc
-{
-  "mcpServers": {
-    "beacon-mfg": { "command": "beacon-mfg-mcp", "args": [] }
-  }
-}
-```
+**Windows（必须走 `cmd /c`）**：`{ "mcpServers": { "beacon-mfg": { "command": "cmd", "args": ["/c", "beacon-mfg-mcp"] } } }`
 
-**Windows（必须走 `cmd /c`）**：
+> ⚠️ Windows 上写 `"command": "beacon-mfg-mcp"` 会 ENOENT：npm 装出来的是 `.cmd` 包装器，
+> 不经 shell 的启动方式解析不了，只表现为「连不上 / 工具不出现」。`npx -y` 同理。
+> 中文 Windows 无需额外设编码：启动器已注入 UTF-8，`server.py` 另有兜底。
 
-```jsonc
-{
-  "mcpServers": {
-    "beacon-mfg": { "command": "cmd", "args": ["/c", "beacon-mfg-mcp"] }
-  }
-}
-```
-
-> ⚠️ **Windows 上写 `"command": "beacon-mfg-mcp"` 会 ENOENT**：npm 全局装出来的是
-> `beacon-mfg-mcp.cmd`（`.cmd` 包装器），不经过 shell 的进程启动方式解析不了它，
-> 客户端只会表现成「连不上 / 工具不出现」。`npx -y beacon-mfg-mcp` 同理（`npx` 自身也是 `.cmd`）。
-> 用上表的 `cmd /c` 写法即可。
-
-> 中文 Windows 无需额外设置编码：启动器已为 Python 子进程注入 UTF-8，`server.py` 另有兜底，
-> 即使宿主没带任何环境变量也不会乱码或崩。
-
-不填 `BEACON_REPO` 时默认走 `https://beacon-mfg.pages.dev`，即开即用。
-
-### 方式二 · 远程 HTTP 端点（Streamable HTTP）
-
-`server.py` 本体是 stdio；`http_server.py` 是它的 HTTP 传输适配层（同一套业务逻辑）。
-
-```bash
-MCP_PORT=8787 python http_server.py      # 默认 0.0.0.0:8787，端点 /mcp，健康检查 /health
-```
-
-```jsonc
-{ "mcpServers": { "beacon-mfg": { "type": "http", "url": "https://<你的地址>/mcp" } } }
-```
+自托管 HTTP：`MCP_PORT=8787 python http_server.py`（端点 `/mcp`，健康检查 `/health`），
+客户端填 `{ "type": "streamable-http", "url": "https://<你的地址>/mcp" }`。
 
 ## 环境变量
 

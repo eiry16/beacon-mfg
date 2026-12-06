@@ -21,9 +21,12 @@ node ≥ 18  →  npx beacon-mfg-mcp  →  客户端里配一个本地进程
 ## 2. 端点契约
 
 ```
-POST https://beacon-mfg.pages.dev/mcp
+POST https://beacon-mfg.win/mcp
 Content-Type: application/json
 ```
+
+旧地址 `https://beacon-mfg.pages.dev/mcp` 是同一服务的永久别名，老客户端不必迁移；
+服务卡 `/.well-known/mcp.json` 按访问域名返回对应的端点地址。
 
 传输是 **streamable-http 的无状态子集**：
 
@@ -648,7 +651,7 @@ GB 32100 校验位、PII 扫描（身份证/手机号命中即整行拒收，不
 ## 5. 验收清单
 
 ```bash
-B=https://beacon-mfg.pages.dev
+B=https://beacon-mfg.win
 
 # 握手
 curl -s -X POST -H "Content-Type: application/json" \
@@ -735,7 +738,7 @@ curl -s -X POST -H "Content-Type: application/json" \
 
 ```bash
 npx @modelcontextprotocol/inspector
-# Transport: Streamable HTTP    URL: https://beacon-mfg.pages.dev/mcp
+# Transport: Streamable HTTP    URL: https://beacon-mfg.win/mcp
 ```
 
 ### 5.1 Windows 老工具链：curl 排障（验收前先看）
@@ -748,7 +751,7 @@ PowerShell 5.1 的 `Invoke-WebRequest` 也可能在 TLS 接收阶段就断。
 
 ```js
 // Node ≥ 18（实测 Node 24 可用），存为 probe.mjs 后执行：node probe.mjs
-const r = await fetch("https://beacon-mfg.pages.dev/mcp", {
+const r = await fetch("https://beacon-mfg.win/mcp", {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
@@ -773,14 +776,14 @@ Node 或 Inspector 复现同一组断言。
 唯一不靠人转述的机制是服务卡：
 
 ```bash
-curl -s https://beacon-mfg.pages.dev/.well-known/mcp.json | jq '{name, version, remotes}'
+curl -s https://beacon-mfg.win/.well-known/mcp.json | jq '{name, version, remotes}'
 ```
 
 ```json
 {
   "name": "io.github.eiry16/beacon-mfg-mcp",
   "version": "1.12.10",
-  "remotes": [{ "type": "streamable-http", "url": "https://beacon-mfg.pages.dev/mcp" }]
+  "remotes": [{ "type": "streamable-http", "url": "https://beacon-mfg.win/mcp" }]
 }
 ```
 
