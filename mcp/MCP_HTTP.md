@@ -60,11 +60,11 @@ aid = hex(sha256("mcp|" + ipk))[:16]      // 16 位 hex，满足 agentId 的格�
 
 | 闸 | 值 | 说明 |
 |---|---|---|
-| `V1_DAILY.anon` | 1,000 条 / 24h / IP | 一条记录算一条；重复看同一家不重复计 |
+| `V1_DAILY.anon` | 2,000 条 / 24h / IP | 一条记录算一条；重复看同一家不重复计 |
 | `V1_IP_DAILY` | 20,000 条 / 24h / IP | 防「同 IP 换 aid 消耗」，两条闸量同一个池子 |
 | `IP_DAILY_OP` | 5,000 次操作 / 24h / IP | 防「同 IP 换 cid 刷」。**操作数与记录数是两条尺子**，混算的后果见下 |
 
-一个真实买家一轮「搜一次 + 翻十家 + 看十张卡」≈ 21 条，1,000 条 ≈ 47 轮/天。
+一个真实买家一轮「搜一次 + 翻十家 + 看十张卡」≈ 21 条，2,000 条 ≈ 95 轮/天。
 
 **换 IP 才能换额度，换 header 无效。** 顺带实测确认：外部伪造 `cf-connecting-ip` 会被
 Cloudflare 直接拒（403 / error code 1000），所以这条闸没有「客户端自己声明 IP」的漏洞。
@@ -347,8 +347,8 @@ D1 不可用时 `used / remaining / reset_at` 给 `null`，fail-open 不打断�
 > 不提供权威余量；要查权威用量调 `account(status)`（那个才联网）。
 > 服务端数据面门禁默认观察模式、只记账不拦，所以 `limit` 也不是「还能调几次」。
 >
-> **三本账互不共享**：`/mcp` 按出口 IP 计 records（固定 anon 档 1000 条，不看
-> 身份档位）；`/v1` 按身份 aid+tier 计 records（anon 1000 / verified 5000 条）；
+> **三本账互不共享**：`/mcp` 按出口 IP 计 records（固定 anon 档 2000 条，不看
+> 身份档位）；`/v1` 按身份 aid+tier 计 records（anon 2000 / verified 5000 条）；
 > 本地按 op 计件。别拿一边的数字解释另一边的回执 —— 两端 `quota.note` /
 > `quota.channels_note` 里都写了同一句口径说明。
 
