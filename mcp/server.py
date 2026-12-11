@@ -342,7 +342,7 @@ def _recall_for_sourcing(text: str, top_k: int = 200, pack_id: str | None = None
 # 都对齐到这个值，发布前的一致性闸门会校验它们没有漂移。
 # 读不到 package.json 时的兜底值 —— 改版本时**必须**和 package.json 一起改，
 # 否则 check_version.py 会报错（这就是它的用途）。
-VERSION_FALLBACK = "1.13.7"
+VERSION_FALLBACK = "1.13.8"
 
 
 def _pkg_version() -> str:
@@ -3138,6 +3138,129 @@ def _hay_lit(rec: Dict[str, Any]) -> str:
     return _hay_parts(rec, False)
 
 
+# ── 2026-12-12：本地精筛词级归一（与服务端 /v1/search 的 v2TermsStrict 同源）────────
+# 背景：服务端已把「洗脚城」展开成变体召回（库里写的是「按摩洗脚」），本地若还按
+# 整词 AND 精筛，就会把服务端召回的记录全滤掉 —— 全局包实测 total_matched>0 但
+# returned=0；App 走 /v1/search 正常、桌面端 MCP 却查不到，同一问题两种答案。
+#
+# 口径必须与另两处逐字一致（三处漂一个字就是三种结果）：
+#   pages/_worker.js              v2TermsStrict / v2StripGenericSuffix
+#   server/routers/suppliers.py   _v2_query_variants / _v2_strip_generic_suffix
+#   mcp/server.py（本处）
+_V2_GENERIC_SUFFIX = [
+    "加工厂", "制造厂", "旗舰店", "专卖店", "门店", "厂家", "工厂", "厂商",
+    "公司", "企业", "中心", "超市", "市场", "商城", "广场", "会所",
+    "小厂", "大厂", "厂", "城", "店", "馆", "院", "厅", "铺", "坊",
+]
+_V2_GENERIC_SUFFIX.sort(key=len, reverse=True)
+
+_V2_STOPWORDS = [
+    "生产厂家", "制造商", "加工厂", "制造厂", "供应商", "厂商",
+    "企业", "公司", "工厂", "厂家",
+    "有哪些", "哪几家", "哪家", "几家", "一家",
+    "推荐", "介绍", "查找", "找一下", "查一下", "看一下", "看看",
+    "找找", "查询", "搜索", "检索",
+    "有没有", "什么样的", "怎么样", "什么", "附近", "周边",
+    "当地", "本地", "这边", "那边", "相关的", "有关的", "有关",
+    "帮我", "给我", "我要", "我想", "一下",
+]
+_V2_STOPWORDS.sort(key=len, reverse=True)
+
+_V2_AND_STOP_CHARS = set("的了着过有没做找要想请帮我你他她它在是和与及或么哪些这那附近周边厂店家个")
+_V2_EDGE_FILLER = set("的了找做想要请给我你在和与或及是这那们吧呢吗把被让")
+_V2_NOINFO = set(
+    "的了要找做想帮我你在和与或及是有能可会请给把被用让需个些这那们吧呢吗来去上下就到从对为"
+    "厂家司部行店商社"
+)
+_V2_RE_CJK = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]+")
+_V2_RE_WORD = re.compile(r"[a-z0-9]+")
+_V2_RE_INNER_FUNC = re.compile(r"[的和与或及是]")
+
+
+def _v2_strip_generic_suffix(word: str) -> List[str]:
+    """剥业态/场所泛后缀，逐层记录中间态（洗脚城 → 洗脚）。"""
+    out: List[str] = []
+    t = word
+    while True:
+        for suf in _V2_GENERIC_SUFFIX:
+            if t.endswith(suf) and len(t) - len(suf) >= 2:
+                t = t[:-len(suf)]
+                out.append(t)
+                break
+        else:
+            return out
+
+
+def _v2_query_variants(kw: str) -> List[str]:
+    """一个查询词 → 一组等价变体（组内 OR）。复刻 worker 的 v2TermsStrict()。
+
+    归一只做不改语义的三种：词尾泛后缀剥离、4 字词尾双字（2+2）、词首双字主干。
+    5 字以上不补尾双字 —— 会切出「事务所」「钢钣金」这种能撞别的业态的碎片。
+    >6 字连续串（整句）才退回 2-gram。变体按信息量排序：原词→剥后缀→尾双字→首双字。
+    """
+    t = (kw or "").lower()
+    for w in _V2_STOPWORDS:                      # 问句壳当分隔符（防御性：gen_token 多已洗净）
+        if w in t:
+            t = t.replace(w, " ")
+    out: List[str] = []
+
+    def emit_run(raw: str) -> None:
+        run = raw
+        while len(run) > 2 and (run[0] in _V2_AND_STOP_CHARS or run[0] in _V2_EDGE_FILLER):
+            run = run[1:]
+        while len(run) > 2 and (run[-1] in _V2_AND_STOP_CHARS or run[-1] in _V2_EDGE_FILLER):
+            run = run[:-1]
+        if not run:
+            return
+        if len(run) == 1:
+            out.append(run)                      # 单字查询（「酒」）合法，原样保留
+        elif len(run) <= 6:
+            out.append(run)                      # 原词信息量最高
+            out.extend(v for v in _v2_strip_generic_suffix(run) if v != run)
+            if len(run) == 4:
+                out.append(run[2:])              # 人工|智能、汽车|配件
+            if len(run) >= 3:
+                out.append(run[:2])              # 词首双字主干（信息量最低，兜底）
+        else:
+            grams = [run[i:i + 2] for i in range(len(run) - 1)
+                     if not any(c in _V2_AND_STOP_CHARS for c in run[i:i + 2])]
+            out.extend(grams or [run])
+
+    for m in _V2_RE_CJK.finditer(t):
+        parts = [x for x in _V2_RE_INNER_FUNC.split(m.group(0)) if x]
+        for part in (parts if len(parts) > 1 and all(len(x) >= 2 for x in parts)
+                     else [m.group(0)]):
+            emit_run(part)
+    for m in _V2_RE_WORD.finditer(t):
+        w = m.group(0)
+        if len(w) >= 2:
+            out.append(w)
+            out.extend(w[:n] for n in range(2, min(len(w), 12)))
+        else:
+            out.append(w)
+    return list(dict.fromkeys(
+        w for w in out if len(w) < 2 or any(c not in _V2_NOINFO for c in w)
+    ))
+
+
+def _local_match_groups(tokens: List[str]) -> List[List[str]]:
+    """gen_tokens → 变体组列表（组内 OR、组间 AND），供本地精筛使用。
+
+    空组回退原词：`gen_token` 万一整词都是结构字（被归一后 out 为空），
+    直接丢组等于「无关键词 → 整库不过滤」，那比召回不足危险得多。
+    """
+    groups: List[List[str]] = []
+    for tok in tokens or []:
+        vs = _v2_query_variants(tok)
+        groups.append(vs if vs else [tok])
+    return groups
+
+
+def _groups_in_hay(hay: str, groups: List[List[str]]) -> bool:
+    """所有组都要至少命中一个变体（组间 AND、组内 OR）。"""
+    return all(any(v in hay for v in g) for g in groups)
+
+
 def _name_fit(rec_or_sum: Dict[str, Any], tokens: List[str]) -> int:
     """关键词在**厂名**里的贴合度，0/1/2/3。用于同一召回档内部的次级排序。
 
@@ -4321,6 +4444,9 @@ def search_vendors(query: str = "", city: str = "", gb: str = "", prov: str = ""
     cap_tokens = {h["word"].lower() for h in cap_hits
                   if len(h["word"]) <= 2 and h["word"].isascii()}
     gen_tokens = [t for t in tokens if t not in cap_tokens]
+    # 2026-12-12：本地精筛口径对齐服务端 —— 每个 token 展开成等价变体组，
+    # 组内 OR（洗脚城↔洗脚）、组间 AND（模具,注塑 仍须都命中）。
+    gen_groups = _local_match_groups(gen_tokens)
     # 口语词 → 国标码（别名表）。
     # 「输送线/流水线/PCB」这类词在任何记录的厂名/工艺/材料里都不出现，纯子串匹配
     # 必然 0 条。别名命中的记录按码定向召回，**豁免 AND token 校验** —— 不豁免的话
@@ -4390,7 +4516,7 @@ def search_vendors(query: str = "", city: str = "", gb: str = "", prov: str = ""
                 continue
             if et_want and (rec.get("et") or 0) != et_want:
                 continue
-            if gen_tokens and not all(tok in _hay(rec).lower() for tok in gen_tokens):
+            if gen_groups and not _groups_in_hay(_hay(rec).lower(), gen_groups):
                 continue
             s = _rec_summary(rec)
             s["via"] = "gb"
@@ -4509,8 +4635,8 @@ def search_vendors(query: str = "", city: str = "", gb: str = "", prov: str = ""
             if et_want and (rec.get("et") or 0) != et_want:
                 continue
             # 只在有关键词时才算检索面（纯城市查询不需要，省一次 join/条）。
-            hay = _hay(rec).lower() if gen_tokens else ""
-            if not relax_tokens and gen_tokens and not all(tok in hay for tok in gen_tokens):
+            hay = _hay(rec).lower() if gen_groups else ""
+            if not relax_tokens and gen_groups and not _groups_in_hay(hay, gen_groups):
                 continue
             rid = rec.get("id")
             if rid in seen:      # 别名召回与文本召回的并集要去重
@@ -4520,9 +4646,9 @@ def search_vendors(query: str = "", city: str = "", gb: str = "", prov: str = ""
             # 只有落在**字面**检索面（厂名/城市/工艺/材料/认证/产品）上才算 text；
             # 全靠 cap 词面撞上的如实标 cap_text —— 见 `检索面_lit` 的说明。
             # 没挂 cap 键的记录两张面完全等价（绝大多数），直接复用 hay 不额外算。
-            if gen_tokens:
+            if gen_groups:
                 lit = hay if not rec.get("cap") else _hay_lit(rec).lower()
-                s["via"] = "text" if all(tok in lit for tok in gen_tokens) else "cap_text"
+                s["via"] = "text" if _groups_in_hay(lit, gen_groups) else "cap_text"
             else:
                 s["via"] = "city"      # 没给关键词，纯城市筛选
             # 能力命中压过纯字面撞名（2026-10-23）。
@@ -4613,8 +4739,8 @@ def search_vendors(query: str = "", city: str = "", gb: str = "", prov: str = ""
         s = _rec_summary(rec)
         s["via"] = "alias"         # 别名定向召回（企业自己没写过这个词）
         a = alias_by_code.get(rec.get("gb") or "")
-        _keep = _alias_keep_tokens(gen_tokens, a["word"] if a else "")
-        if _keep and not all(t in _hay(rec).lower() for t in _keep):
+        _keep = _local_match_groups(_alias_keep_tokens(gen_tokens, a["word"] if a else ""))
+        if _keep and not _groups_in_hay(_hay(rec).lower(), _keep):
             # 别名词可以不在检索面里（正因如此才走别名），但同一句里的其它
             # 限定词必须在 —— 否则「五星级宾馆」= 全城宾馆，见 _alias_keep_tokens。
             continue
@@ -4647,7 +4773,7 @@ def search_vendors(query: str = "", city: str = "", gb: str = "", prov: str = ""
                     continue
                 if et_want and (rec.get("et") or 0) != et_want:
                     continue
-                if gen_tokens and not all(tok in _hay(rec).lower() for tok in gen_tokens):
+                if gen_groups and not _groups_in_hay(_hay(rec).lower(), gen_groups):
                     continue
                 rid = rec.get("id")
                 if rid in seen:
