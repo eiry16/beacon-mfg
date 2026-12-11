@@ -342,7 +342,7 @@ def _recall_for_sourcing(text: str, top_k: int = 200, pack_id: str | None = None
 # 都对齐到这个值，发布前的一致性闸门会校验它们没有漂移。
 # 读不到 package.json 时的兜底值 —— 改版本时**必须**和 package.json 一起改，
 # 否则 check_version.py 会报错（这就是它的用途）。
-VERSION_FALLBACK = "1.13.6"
+VERSION_FALLBACK = "1.13.7"
 
 
 def _pkg_version() -> str:
@@ -4237,7 +4237,7 @@ def _page_slice(matches: list, offset: int, limit: int, raw_offset: int):
                  "（加城市 / 国标码 / 能力词），而不是加大 offset。" % OFFSET_MAX)}}
 
 
-def search_vendors(query: str = "", city: str = "", gb: str = "",
+def search_vendors(query: str = "", city: str = "", gb: str = "", prov: str = "",
                    limit: int = 20, offset: int = 0,
                    group_branches: bool = True, etype: str = "",
                    lat: Optional[float] = None, lng: Optional[float] = None,
@@ -4300,10 +4300,14 @@ def search_vendors(query: str = "", city: str = "", gb: str = "",
     # 归一化把它切成可执行的检索参数，并顺带把原话里的城市抽成 city 过滤条件。
     # 详见 `_normalize_query`。
     norm = _normalize_query(query, city) if q else None
-    province = ""          # 省级过滤（省名不能当关键词，见 _normalize_query ②bis）
+    # 省级过滤（省名不能当关键词，见 _normalize_query ②bis）。
+    # 2026-12-11 补 `prov` 显式参数：远端 /mcp 与 /v1/search 都有了这个维度，
+    # 本地包却只能靠「原话里碰巧写了省名」才生效 —— 同一个问题两条链路给出不同答案。
+    # 显式 > 自动：调用方说了算，与城市参数的边界一致。
+    province = (prov or "").strip() or ""
     if norm:
         city = norm["city"] or city
-        province = norm.get("province") or ""
+        province = province or (norm.get("province") or "")
         tokens = norm["tokens"]
         cap_hits = norm["cap_hits"]
         alias_hits = norm["alias_hits"]
@@ -5634,6 +5638,9 @@ def _card_id_keys(vid: str) -> set:
             inner = _dec(vid, _vid_secret())
             if inner:
                 keys.add(inner.rsplit("-", 1)[-1])
+                # 非制造业 id（CN-I-… / CN-M-…）在白名单里是**全量形态**，
+                # 只放数字后缀会永远不相交 → 有卡也答没卡。
+                keys.add(inner)
         except Exception:
             pass
     return {k for k in keys if k}
@@ -6327,6 +6334,10 @@ TOOLS = [
                          "description": "城市名，如 深圳 / 东莞 / 苏州；"
                                         "也接受区县或县级市（如 昆山、海盐、姑苏），"
                                         "这些地方在地图数据里归地级市名下，靠 district 字段命中"},
+                "prov": {"type": "string",
+                         "description": "省级行政区，如 贵州 / 贵州省 / 广西壮族自治区。"
+                                        "用于「全省范围」这类没法用单个城市表达的查询"
+                                        "（省名塞进 query 会被当关键词 AND，结果是静默 0 条）"},
                 "gb": {"type": "string", "description": "国标码，如 3484(机械零部件加工)、"
                                                         "6210(正餐服务)。给了就只扫对应分片"},
                 "limit": {"type": "integer", "default": 20, "description": "返回条数上限(1-200)"},
@@ -7087,6 +7098,7 @@ def _dispatch_inner(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 query=args.get("query", ""),
                 city=args.get("city", ""),
                 gb=args.get("gb", ""),
+                prov=args.get("prov", ""),
                 limit=args.get("limit", 20),
                 offset=args.get("offset", 0),
                 group_branches=bool(args.get("group_branches", True)),

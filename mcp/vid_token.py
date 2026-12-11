@@ -76,8 +76,10 @@ TYPE_BITS = TOKEN_BITS - NUM_BITS
 TYPE_SHIFT = NUM_BITS          # 兼容旧调用点的别名
 MAX_NUM = (1 << NUM_BITS) - 1
 TYPE_MASK = (1 << TYPE_BITS) - 1
-TYPE_BY_PREFIX = {"CN-MFG": 1, "CN-I": 2}
+TYPE_BY_PREFIX = {"CN-MFG": 1, "CN-I": 2, "CN-M": 3, "CN-H": 4, "CN-O": 5,
+                  "CN-F": 6, "CN-R": 7}   # 1/2 存量不动，3~7 见 server/vid_token.py
 PREFIX_BY_TYPE = {v: k for k, v in TYPE_BY_PREFIX.items()}
+_ID_PREFIXES = tuple(p + "-" for p in TYPE_BY_PREFIX)
 TOKEN_LEN = 8
 ROUNDS = 4
 
@@ -165,7 +167,7 @@ def b32dec(s: str) -> int:
 # ── 对外 API ────────────────────────────────────────────────────────────────
 # 编号位数放到 10 位十进制（上限 4,294,967,295 正好是 10 位），
 # 所以正则必须允许 1~10 位；仍然只接受 ASCII 数字，不接受前导符号/空格。
-_ID_RE = re.compile(r"^(CN-MFG|CN-I)-(\d{1,10})$")
+_ID_RE = re.compile(r"^(CN-MFG|CN-I|CN-M|CN-H|CN-O|CN-F|CN-R)-(\d{1,10})$")
 
 
 def encode(vid: str, secret: str) -> str:
@@ -205,14 +207,18 @@ def decode(token: str, secret: str) -> str:
 # 内部 id 不止出现在 `id` 字段里，还写在路径（skills/vendors/CN-MFG-…/SKILL.md）、
 # markdown 正文、以及 LLM 会照抄给用户的自然语言里。所以对外出口不能只改一个
 # key —— 那等于只关了一半门。这里做的是「整棵结果树里的 id 全部换掉」。
-_ANY_ID_RE = re.compile(r"(?:CN-MFG|CN-I)-\d{1,10}")
+_ANY_ID_RE = re.compile(r"(?:CN-MFG|CN-I|CN-M|CN-H|CN-O|CN-F|CN-R)-\d{1,10}")
 # 入参侧只认「整个字符串就是一个 token」，避免把公司名里恰好出现的 8 位串当成 id。
 _TOKEN_RE = re.compile(r"^[0-9A-Za-z]{8}$")
 
 
 def encode_text(s: str, secret: str) -> str:
     """把一段文本里出现的所有内部 id 换成 token。"""
-    if not s or ("CN-MFG-" not in s and "CN-I-" not in s):
+    # 快速短路：没有任何号段前缀就直接返回。**必须与 _ANY_ID_RE 的前缀集合一致** ——
+    # 原先只认 CN-MFG-/CN-I-，导致 CN-M/CN-H/CN-O/CN-F/CN-R 号段的记录
+    # 出现在结果里时原样漏出内部编号（表现：检索列表里赫然是 `CN-M-0000001`，
+    # 而这个形态 worker 认不出来 → 点开必然 404）。少前缀 = 半扇门还开着。
+    if not s or not any(p in s for p in _ID_PREFIXES):
         return s
     return _ANY_ID_RE.sub(lambda m: encode(m.group(0), secret), s)
 
