@@ -4942,6 +4942,7 @@ _EVIDENCE_TIER = {
     "poi_business": ("C", "地图 POI 业态改判"),
     "gb_token": ("C", "国标特征词匹配"),
     "keyword": ("C", "POI 标签词"),
+    "gov_scope": ("C", "经营范围规范表述（大类级）"),
     "category_fallback": ("C", "原品类兜底"),
     "company_website": ("C", "企业官网"),
     "search_keyword": ("D", "采集关键词反推"),
