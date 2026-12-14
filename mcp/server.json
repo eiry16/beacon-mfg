@@ -8,25 +8,25 @@
     "source": "github"
   },
   "websiteUrl": "https://github.com/eiry16/beacon-mfg#readme",
-  "version": "1.13.8",
+  "version": "1.13.10",
   "remotes": [
     {
       "type": "streamable-http",
-      "url": "https://beacon-mfg.win/mcp"
+      "url": "https://beacon-mfg.cn/mcp"
     }
   ],
   "packages": [
     {
       "registryType": "npm",
       "identifier": "beacon-mfg-mcp",
-      "version": "1.13.8",
+      "version": "1.13.10",
       "transport": {
         "type": "stdio"
       },
       "environmentVariables": [
         {
           "name": "BEACON_REPO",
-          "description": "Optional path to a local beacon-mfg checkout; omit for online mode via https://beacon-mfg.pages.dev",
+          "description": "Optional path to a local beacon-mfg checkout; omit for online mode via https://beacon-mfg.cn",
           "isRequired": false,
           "isSecret": false,
           "format": "filepath"

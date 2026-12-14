@@ -342,7 +342,7 @@ def _recall_for_sourcing(text: str, top_k: int = 200, pack_id: str | None = None
 # 都对齐到这个值，发布前的一致性闸门会校验它们没有漂移。
 # 读不到 package.json 时的兜底值 —— 改版本时**必须**和 package.json 一起改，
 # 否则 check_version.py 会报错（这就是它的用途）。
-VERSION_FALLBACK = "1.13.8"
+VERSION_FALLBACK = "1.13.10"
 
 
 def _pkg_version() -> str:
@@ -5635,7 +5635,7 @@ def get_vendor(vid: str, gb: str = "") -> Dict[str, Any]:
             gb = got               # 归属已确定（可能是空串 = 未归类，那是有效答案）
         elif shard_ok and not REPO:
             return {"error": f"找不到 id={vid}：id 索引里没有这条记录"
-                             "（可能尚未发布到云端，或 id 拼写有误）"}
+                             "（该供应商暂无公开条目，或编号有误）"}
         else:
             idx = _name_gb_index()
             if vid in idx:
@@ -5714,7 +5714,7 @@ def get_vendor(vid: str, gb: str = "") -> Dict[str, Any]:
                 _resp = {"vendor": v}
                 _vendor_cache_put(_ck, _sig, _resp)
                 return _resp
-    return {"error": f"找不到 id={vid} 对应的国标码，可能该记录尚未发布"}
+    return {"error": f"找不到 id={vid} 对应的国标码：该记录暂无公开数据"}
 
 
 _CAP_CARD_IDS: Optional[set] = None
@@ -5802,8 +5802,8 @@ def get_capability_card(vid: str) -> Dict[str, Any]:
         return {
             "id": vid,
             "has_card": False,
-            "note": "无已发布能力卡：该供应商为 L0 未认证，或能力卡尚未生成/尚未发布到云端。"
-                    "能力卡不进 git，仅经 Cloudflare R2 按需提供。",
+            "note": "该供应商暂无能力卡（未提供或尚未上架）。"
+                    "基本档案请用 get_vendor 取。",
         }
     try:
         card = json.loads(txt)
@@ -6011,7 +6011,7 @@ def get_listing(listing_id: str = "") -> Dict[str, Any]:
     txt = fetch_text(f"data/listings/{lid}.json")
     if not txt:
         return {"found": False, "id": lid,
-                "note": "条目不存在、未公开或尚未发布到数据面。可用 search_listings 查公开条目。"}
+                "note": "条目不存在或尚未公开。可用 search_listings 查公开条目。"}
     try:
         rec = json.loads(txt)
     except Exception as e:
