@@ -342,7 +342,7 @@ def _recall_for_sourcing(text: str, top_k: int = 200, pack_id: str | None = None
 # 都对齐到这个值，发布前的一致性闸门会校验它们没有漂移。
 # 读不到 package.json 时的兜底值 —— 改版本时**必须**和 package.json 一起改，
 # 否则 check_version.py 会报错（这就是它的用途）。
-VERSION_FALLBACK = "1.13.11"
+VERSION_FALLBACK = "1.13.13"
 
 
 def _pkg_version() -> str:
@@ -1385,8 +1385,39 @@ def _shards_of_type(t: str) -> List[Dict[str, Any]]:
 
 
 def _zh_paths_for_gb(gb: str) -> List[str]:
-    # 一个国标码可能拆成多个 zh 分片（如 3484.json + 3484-p2.json 续片），必须全扫
+    # 一个国标码可能拆成多个 zh 分片（如 3484.jsonl + 3484-p2.jsonl 续片），必须全扫
     return [s.get("p") for s in _shards_of_type("zh") if s.get("c") == gb]
+
+
+def _parse_zh_records(txt: str) -> List[Dict[str, Any]]:
+    """解析 zh 分片正文，同时兼容**行式 .jsonl 真源**与旧 .json 数组快照。
+
+    2026-12-15：manifest 的 zh 层已从 .json 快照切到 .jsonl 真源（线上 /data/gb/*
+    两种后缀都已 410，这里只服务 REPO 本地模式）。为避免新旧 manifest 混杂期
+    把详情链路搞挂，两种格式都认：先看首字符，``[`` 走数组、否则逐行 parse。
+    任何坏行只丢该行，不让整片失败（与 gen_v2_layout 读真源的容错一致）。
+    """
+    s = (txt or "").lstrip()
+    if not s:
+        return []
+    if s.startswith("["):
+        try:
+            arr = json.loads(s)
+        except Exception:
+            return []
+        return [r for r in arr if isinstance(r, dict)] if isinstance(arr, list) else []
+    out: List[Dict[str, Any]] = []
+    for line in (txt or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            r = json.loads(line)
+        except Exception:
+            continue
+        if isinstance(r, dict):
+            out.append(r)
+    return out
 
 
 # --------------------------------------------------------------------------- #
@@ -5662,10 +5693,9 @@ def get_vendor(vid: str, gb: str = "") -> Dict[str, Any]:
         for zh_path, txt in zip(zh_paths, texts):
             if not txt:
                 continue
-            try:
-                arr = json.loads(txt)
-            except Exception as e:
-                return {"error": f"分片 {zh_path} 解析失败: {e}"}
+            arr = _parse_zh_records(txt)
+            if not arr:
+                return {"error": f"分片 {zh_path} 解析失败: 无有效记录"}
             for rec in arr:
                 if rec.get("id") == vid:
                     v = normalize_vendor(rec)
@@ -5703,10 +5733,7 @@ def get_vendor(vid: str, gb: str = "") -> Dict[str, Any]:
     for p, txt in zip(loose, loose_txt):
         if not txt:
             continue
-        try:
-            arr = json.loads(txt)
-        except Exception:
-            continue
+        arr = _parse_zh_records(txt)
         for rec in arr:
             if rec.get("id") == vid:
                 v = normalize_vendor(rec)
