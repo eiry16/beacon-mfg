@@ -229,16 +229,21 @@ agent 必须据此决定「答有 / 答无 / 答未覆盖」——只念 `total_
 | `hits` | `results` | 结果数组 |
 | `returned` | `returned` | 本轮**实际给出**的条数；远端 1.12.9 起补，别用数组长度猜 |
 | `total_matched` | `total_matched` | 远端是「词面 ∪ 能力键」并集，不是已核实行业的企业数 |
-| `has_phone` | `has_phone` | **远端不再返回 `ph`**，见下 |
+| `ph` | `phone` | 公开营业电话（座机/手机/400，可能为空串） |
+| `address` | `address` | 经营/门店地址（可能为空串；远端由 `/v1/search` 的 `with_addr=1` 从 zh 记录补） |
+| `has_phone` | `has_phone` | 是否有电话（兼容旧调用方） |
 | `et`(0–3) | `etype` | 主体经济类型 |
 | `cl`(L0–L3) | `badge` | 灯牌档 |
 | `co` | `company` | 企业名 |
 
-**电话口径（2026-11-14 修）**：`/v1/search` 的 hits 是 fp 原记录，含 `ph` 完整号码；
-远端早期把它原样透出，于是 `search_vendors` 就能免费拿到号码 —— 与 §4.1「电话是
-一条一个额度的取证动作、会话快照不存电话」直接冲突。现在 `mcpSearchShape()` 在
-`/mcp` 层把 `ph` 换成 `has_phone`，**只改远端回执，不动 `/v1`**（App 仍按原契约取号）。
-要号码请 `get_vendor(id)`。
+**电话/地址口径（2026-12-26 改）**：列表要能当「门店/企业清单」直接用 ——
+`mcpSearchShape()` 不再删 `ph`，并增补 `address`（`/v1/search` 请求带 `with_addr=1`
+时按命中 rid 批量读 zh 记录；不带此标记的 `/v1/search` 链路行为不变）。
+MCP 侧的 `search_vendors` 请求固定带 `with_addr=1`，卡片直接列
+「店名/企业｜地区｜地址｜电话｜品类/能力」，内部 id 只留在结构化回执 `hits[].id`，
+不再出现在给用户看的表格里（`get_vendor(id)` 仍按条计额度，取完整档案）。
+> 注：旧口径（2026-11-14）曾把 `ph` 在 `/mcp` 层删成 `has_phone`，以防 search 成为
+> 免费取号通道；本次按用户要求回到「列表直接给联系方式」，仅 `get_vendor` 计额度模型不变。
 
 **解释层（同批补）**：`query_parsed`（keywords / terms_hit / head_term）、`order_note`
 （排序与 score 口径）、`industry_note`（gb ≠ 已核实行业）、`returned` 都是纯运行时

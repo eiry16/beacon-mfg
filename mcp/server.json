@@ -1,15 +1,19 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.eiry16/beacon-mfg-mcp",
-  "title": "BeaconMFG – China Supplier Directory",
-  "description": "China supplier directory MCP: search 210k+ firms by GB/T 4754 industry. Free, no install.",
+  "title": "BeaconMFG – China Business & Supplier Directory",
+  "description": "Search 1.03M+ Chinese firms, shops, merchants, products & services by GB/T 4754. Free, no key.",
   "repository": {
     "url": "https://github.com/eiry16/beacon-mfg",
     "source": "github"
   },
   "websiteUrl": "https://github.com/eiry16/beacon-mfg#readme",
-  "version": "1.13.15",
+  "version": "1.13.20",
   "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://beacon-mfg.pages.dev/mcp"
+    },
     {
       "type": "streamable-http",
       "url": "https://beacon-mfg.cn/mcp"
@@ -19,7 +23,7 @@
     {
       "registryType": "npm",
       "identifier": "beacon-mfg-mcp",
-      "version": "1.13.15",
+      "version": "1.13.20",
       "transport": {
         "type": "stdio"
       },

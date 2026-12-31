@@ -342,7 +342,7 @@ def _recall_for_sourcing(text: str, top_k: int = 200, pack_id: str | None = None
 # 都对齐到这个值，发布前的一致性闸门会校验它们没有漂移。
 # 读不到 package.json 时的兜底值 —— 改版本时**必须**和 package.json 一起改，
 # 否则 check_version.py 会报错（这就是它的用途）。
-VERSION_FALLBACK = "1.13.15"
+VERSION_FALLBACK = "1.13.20"
 
 
 def _pkg_version() -> str:
@@ -3489,6 +3489,10 @@ def _rec_summary(rec: Dict[str, Any]) -> Dict[str, Any]:
         "subject_type": rec.get("st") or "unknown",
         "subject_type_label": _SUBJECT_LABELS.get(str(rec.get("st") or "unknown"), "未判定"),
         "has_phone": bool(rec.get("tel")),
+        # 2026-12-26：列表要能当门店/企业清单用 —— 公开营业电话与地址直接随命中给出
+        # （本地指纹层有 ph；地址在旧快照里缺，空串占位，卡片按「—」显示）。
+        "phone": rec.get("ph") or "",
+        "address": rec.get("address") or "",
         "process": rec.get("proc", []),
         # 工艺来源：
         #   None            = 能力卡 / 企业自述 / 类默认但工艺码少于 4 个
@@ -6154,13 +6158,15 @@ def mfg_vendors_card(payload: Dict[str, Any]) -> str:
     """
     p = payload or {}
     if p.get("error"):
-        return "## 供应商检索\n\n" + (p.get("hint") or "检索失败，请稍后重试或换查询词。")
+        return "## 经营主体检索\n\n" + (p.get("hint") or "检索失败，请稍后重试或换查询词。")
     rows = list(p.get("hits") or p.get("results") or [])
     total = int(p.get("total_matched") or 0)
     shown = int(p.get("returned") or len(rows))
-    L = ["## 供应商检索｜命中 " + str(total) + " 条，本页返回 " + str(shown) + " 条", ""]
+    L = ["## 经营主体检索｜命中 " + str(total) + " 条，本页返回 " + str(shown) + " 条", ""]
     if rows:
-        L += ["| id | 企业 | 地区 | 国标小类 | 灯牌 | 相关能力/产品 |", "|---|---|---|---|---|---|"]
+        # 列口径（2026-12-26）：给用户看的是店名/地区/地址/电话/品类 ——
+        # 内部 id、国标码、灯牌这些管道字段不进列表（结构化 results[] 里都有）。
+        L += ["| 店名/企业 | 地区 | 地址 | 电话 | 品类/能力 |", "|---|---|---|---|---|"]
         for r in rows:
             if not isinstance(r, dict):
                 continue
@@ -6175,14 +6181,20 @@ def mfg_vendors_card(payload: Dict[str, Any]) -> str:
                 kinds.append(f"材料 {len(mat)} 项")
             if isinstance(prod, list) and prod:
                 kinds.append(_mfg_cell(prod[0]))
+            cl = _mfg_cell(r.get("cl") or r.get("badge"))
+            if cl and cl != "L0":
+                kinds.append("灯牌" + cl)
+            ph_raw = _mfg_cell(r.get("ph") if r.get("ph") is not None
+                               else (r.get("phone") or r.get("contact_phone")))
+            phone = ph_raw or ("有（见完整档案）" if (r.get("has_phone") or r.get("tel")) else "未登记")
+            addr = _mfg_cell(r.get("address") if r.get("address") is not None else r.get("addr")) or "—"
             cells = [
-                _mfg_cell(r.get("token") or r.get("id")),
                 _mfg_cell(r.get("co") or r.get("company") or r.get("name")),
-                area, _mfg_cell(r.get("gb")), _mfg_cell(r.get("cl")),
-                "；".join(kinds),
+                area, addr, phone, "；".join(k for k in kinds if k) or "—",
             ]
             L.append("| " + " | ".join(_mfg_md(x) for x in cells) + " |")
-        L += ["", "用 `get_vendor(id=<id>)` 取单家完整档案（含联系方式，按条计额度）。"]
+        L += ["", "列表不展示内部 id；需要单家完整档案（工商全称、统一社会信用代码、官网等）时，"
+                   "用结构化回执里每条记录的 id 调 `get_vendor(id=...)`（按条计额度）。"]
     hint = p.get("hint")
     if hint:
         L += ["", "> " + str(hint).replace("\n", "\n> ")]
@@ -6469,8 +6481,10 @@ TOOLS = [
                        "文化体育娱乐、公共管理……）。可按关键词(名称/工艺/材料/认证/服务内容)、"
                        "城市或区县、国标码过滤。支持坐标检索：传 lat/lng 按距离排序、"
                        "加 radius_km 只留圈内（地标名需调用方先解析成坐标）。"
-                       "返回精简档案(id/名称/城市/区县/国标码/认证等级/"
+                       "返回精简档案(id/名称/城市/区县/地址/公开营业电话/国标码/认证等级/"
                        "工艺/材料/认证/是否含电话/连锁门店数/距离)。"
+                       "列表卡片直接按「店名/企业｜地区｜地址｜电话｜品类/能力」展示，这些就是给用户看的内容；"
+                       "内部 id 只留在结构化回执里供 get_vendor 使用，不要展示给用户。"
                        "每条带 process_evidence：null=有事实工艺；inferred:A1~B0=零采集"
                        "推断（分档非核实）；class_default=挂的是国标小类默认工艺码(≥4个)，"
                        "不是这家企业的事实工艺，严苛场景请降权或追问核实。"
@@ -7197,6 +7211,53 @@ def _attach_quota_receipt(name: str, res: Any) -> Any:
     return out
 
 
+# ── 冷启动并发预热（2026-12-26，MCP 快慢诊断 P2）───────────────────────────────
+# 联网模式（无 BEACON_REPO）下，首次 search_vendors 的 10 个基础资产原本是
+# 「manifest.json → city.json → 其余 8 个」三段串行，冷缓存实测 9~18 秒：
+#   manifest.json(1.62s) → city.json(1.17s) → 8 个并发(1.65s) + 解析。
+# 这些路径几乎每次检索都会读，且都是小文件，改成首次调用时一次并发预热到
+# URL 级磁盘缓存（BEACON_HTTP_TTL 窗口内后续直读本地，零网络），
+# 冷启动从「三段相加」收敛到「最慢的一片」。
+# 只在 HTTP 模式生效；本地 repo 模式本来就走工作树，零网络。
+# 关闭：BEACON_BOOTSTRAP_PREFETCH=0。
+_BOOTSTRAP_ASSETS = (
+    "data/manifest.json",
+    "skills/registry/index/city.json",
+    "skills/registry/index/province-city.json",
+    "skills/registry/index/cap.json",
+    "skills/registry/index/meta.json",
+    "data/gb-class-abbr.json",
+    "data/gb-alias.json",
+    "data/gb-index.json",
+    "data/gb4754-full.json",
+    "data/gb-alias-curated.json",
+)
+_BOOTSTRAP_DONE = False
+
+
+def _prefetch_bootstrap() -> None:
+    global _BOOTSTRAP_DONE
+    if (_BOOTSTRAP_DONE or REPO
+            or os.environ.get("BEACON_BOOTSTRAP_PREFETCH", "1") == "0"):
+        return
+    _BOOTSTRAP_DONE = True
+    import concurrent.futures
+    import contextvars
+    _ctx = contextvars.copy_context()   # 带上 X-Beacon-Op / cid，见 _read_many_text
+
+    def _one(p: str) -> None:
+        try:
+            _ctx.copy().run(fetch_text, p)
+        except Exception:
+            pass
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, _FETCH_WORKERS)) as ex:
+            list(ex.map(_one, _BOOTSTRAP_ASSETS))
+    except Exception:
+        pass
+
+
 def _dispatch(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     """tool 调用的唯一入口 —— 埋点就挂在这里（文档 §4）。
 
@@ -7214,6 +7275,7 @@ def _dispatch(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     # （一次检索横跨上百个分片是正常的，但同一个 op 不该无限扩）。
     tok = _cur_set({"tool": name, "tokens": _product_tokens(name, args),
                     "op": _uuid.uuid4().hex})
+    _prefetch_bootstrap()
     t0 = time.time()
     err: Optional[BaseException] = None
     r: Any = None
